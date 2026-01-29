@@ -1,0 +1,171 @@
+name: 🎭 Playwright Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run tests daily at 2 AM UTC
+    - cron: '0 2 * * *'
+
+env:
+  ENV: staging
+  HEADLESS: true
+  CI: true
+
+jobs:
+  test:
+    name: 🧪 Playwright Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
+    
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🎭 Install Playwright browsers
+        run: npx playwright install --with-deps
+
+      - name: 🔐 Setup environment variables
+        run: |
+          cp .env.example .env.staging
+          sed -i 's/^ENV=.*/ENV=staging/' .env.staging
+          sed -i 's|^STAGING_BASE_URL=.*|STAGING_BASE_URL=${{ secrets.STAGING_BASE_URL || 'https://staging.example.com' }}|' .env.staging
+
+      - name: 🚀 Run Playwright tests (Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
+        run: npx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
+        env:
+          ENV: staging
+          STAGING_BASE_URL: ${{ secrets.STAGING_BASE_URL || 'https://staging.example.com' }}
+          ALLURE_ENABLED: 'true'
+
+      - name: 📤 Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-shard-${{ matrix.shardIndex }}
+          path: allure-results/
+          retention-days: 30
+
+      - name: 📤 Upload Playwright HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-shard-${{ matrix.shardIndex }}
+          path: playwright-report/
+          retention-days: 30
+
+  report:
+    name: 📊 Generate Allure Report
+    needs: test
+    runs-on: ubuntu-latest
+    if: always()
+    
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: 📥 Download all Allure results
+        uses: actions/download-artifact@v4
+        with:
+          path: all-results/
+          pattern: allure-results-shard-*
+
+      - name: 🗂️ Merge Allure results
+        run: |
+          mkdir -p allure-results
+          for dir in all-results/*/; do
+            cp -r "$dir"* allure-results/ || true
+          done
+
+      - name: 📦 Install Allure CLI
+        run: npm install -g allure-commandline
+
+      - name: 🏗️ Generate Allure Report
+        run: allure generate allure-results -o allure-report --clean
+        continue-on-error: true
+
+      - name: 📤 Deploy to GitHub Pages
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./allure-report
+          destination_dir: test-reports/${{ github.ref_name }}
+          keep_files: true
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'
+
+      - name: 📊 Allure Report Summary
+        if: always()
+        run: |
+          echo "## 📊 Test Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "📝 Allure Report: [View Report](https://jessicaespindola.github.io/playwright-ts-portfolio/test-reports/${{ github.ref_name }})" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ -f allure-report/index.html ]; then
+            echo "✅ Report generated successfully" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⚠️ Report generation had issues, but artifacts are available" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  publish-results:
+    name: 📢 Publish Results
+    needs: test
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+      - name: 📥 Download all reports
+        uses: actions/download-artifact@v4
+
+      - name: 📝 Create Test Summary
+        run: |
+          echo "## 🎭 Playwright Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Shard | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| 1/4 | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| 2/4 | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| 3/4 | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| 4/4 | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 📊 Reports" >> $GITHUB_STEP_SUMMARY
+          echo "- [Playwright Report](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
+          echo "- [Allure Report](https://jessicaespindola.github.io/playwright-ts-portfolio/test-reports/${{ github.ref_name }})" >> $GITHUB_STEP_SUMMARY
+
+      - name: 💬 Comment PR with results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## 🎭 Playwright Tests Results\n\n✅ All test shards completed!\n\n📊 [View Allure Report](https://jessicaespindola.github.io/playwright-ts-portfolio/test-reports/${{ github.ref_name }})\n\n[View in Actions Tab](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})`
+            })

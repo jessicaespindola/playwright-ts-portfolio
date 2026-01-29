@@ -1,0 +1,15 @@
+{
+  "scripts": {
+    "test": "playwright test",
+    "test:dev": "ENV=dev playwright test",
+    "test:staging": "ENV=staging playwright test",
+    "test:prod": "ENV=prod playwright test",
+    "test:headed": "ENV=dev HEADLESS=false playwright test",
+    "test:debug": "ENV=dev playwright test --debug",
+    "test:ui": "playwright test --ui",
+    "report": "allure generate allure-results -o allure-report --clean && allure open allure-report",
+    "report:serve": "allure serve allure-results",
+    "lint": "prettier --check .",
+    "format": "prettier --write ."
+  }
+}
